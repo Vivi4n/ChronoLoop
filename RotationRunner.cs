@@ -64,6 +64,7 @@ internal sealed class RotationRunner(IGame game, Rotation rotation)
     private bool _holdLogged;
     private long _silverAt;
     private bool _keyFree;
+    private bool _spamming;
 
     private double _fireTs = double.NaN;
     private int _shots;
@@ -78,6 +79,7 @@ internal sealed class RotationRunner(IGame game, Rotation rotation)
     {
         _step = 0;
         _fired = _spamFmj = 0;
+        _spamming = false;
         _starting = _blockStart = true;
     }
 
@@ -96,7 +98,9 @@ internal sealed class RotationRunner(IGame game, Rotation rotation)
         while (!game.MustStop)
         {
             Step step = rotation.Steps[_step];
-            bool done = Execute(step);
+            // In your own list, the 4s and 1s that meet Gunslinger Stance become free spam.
+            _spamming |= rotation.Custom && IsFmjOrFire(step) && InStance;
+            bool done = _spamming ? SpamInsteadOfList() : Execute(step);
             _lastActive = game.Now;
             if (!done)
             {
@@ -116,7 +120,25 @@ internal sealed class RotationRunner(IGame game, Rotation rotation)
     {
         _step = (_step + 1) % rotation.Steps.Length;
         _fired = _spamFmj = 0;
-        _holdLogged = false;
+        _holdLogged = _spamming = false;
+    }
+
+    private static bool IsFmjOrFire(Step step) => step.Kind == StepKind.Fire || step is { Kind: StepKind.Skill, Value: Rotation.Fmj };
+
+    /// <summary>Plays the 4s and 1s from here to the next other skill as spam, and leaves the last of them as the current step.</summary>
+    private bool SpamInsteadOfList()
+    {
+        int steps = 0, fmj = 0;
+        for (Step step = rotation.Steps[_step]; steps < rotation.Steps.Length && IsFmjOrFire(step);
+             step = rotation.Steps[(_step + ++steps) % rotation.Steps.Length])
+        {
+            if (step.Kind == StepKind.Skill)
+                fmj++;
+        }
+        if (!Spam(fmj))
+            return false;
+        _step = (_step + steps - 1) % rotation.Steps.Length;
+        return true;
     }
 
     private bool Execute(Step step) => step.Kind switch
@@ -127,8 +149,16 @@ internal sealed class RotationRunner(IGame game, Rotation rotation)
         StepKind.SilverBulletAgain => WaitFor(() => game.CanUse(Rotation.Silver), LongWaitMs) && Cast(Rotation.Silver, 1000),
         StepKind.Spam => Spam(step.Value),
         _ => step.Value is Rotation.Fmj or Rotation.Tracer ? LoadAndFire(step.Value) :
-             step.Stance ? ReloadIntoStance() : Cast(step.Value, LongWaitMs)
+             step.Stance ? ReloadIntoStance() : CastListed(step.Value)
     };
+
+    private bool CastListed(int skill)
+    {
+        // The client may have pressed the first key itself just before the plugin took over.
+        if (_starting && rotation.Custom && game.SinceUse(skill) < 1500)
+            return Used(skill, _shots, game.TemporalRifts);
+        return Cast(skill, LongWaitMs);
+    }
 
     private bool InStance => game.Now - _reloadedAt < StanceMs && (_stanceExpected || game.HasStanceAura);
 
@@ -153,12 +183,12 @@ internal sealed class RotationRunner(IGame game, Rotation rotation)
             if (IsEmpty(FmjMana))
             {
                 // Out of rounds part-way through a cylinder: the next Reload or Silver Bullet deals with it.
-                if (_shotSinceReload && !_silverUsed)
+                if (_shotSinceReload && !_silverUsed && rotation.HasReloadOrSilver)
                     return true;
                 if (!Cast(Rotation.Reload, LongWaitMs))
                     return false;
             }
-            if (Cast(skill, 3000))
+            if (Cast(skill, 4000)) // Tracer takes 3 s without haste
                 return true;
             if (!IsEmpty(FmjMana))
                 return false;
@@ -241,9 +271,9 @@ internal sealed class RotationRunner(IGame game, Rotation rotation)
     /// </summary>
     private void PrepareStanceBlock()
     {
-        int casts = 0, next = _step;
+        int casts = 0, next = _step, looked = 0;
         // Shots that keep rounds for the 4s give way to them, so they don't count.
-        while (UsesRound(rotation.Steps[next]) || rotation.Steps[next].KeepRounds > 0)
+        while (looked++ < rotation.Steps.Length && (UsesRound(rotation.Steps[next]) || rotation.Steps[next].KeepRounds > 0))
         {
             if (UsesRound(rotation.Steps[next]))
                 casts++;
@@ -252,6 +282,7 @@ internal sealed class RotationRunner(IGame game, Rotation rotation)
         if (!rotation.Steps[next].Stance || game.Now - _reloadedAt < ReloadGraceMs)
             return;
 
+        casts = Math.Min(casts, 5); // more than a full mana bar pays for
         WaitFor(() => !game.FireLocked, 400); // let the last shot count
         bool fits = game.RoundsFired + casts <= CylinderSize
                     && game.Mana >= (casts - 1) * (FmjMana + FireMana) + FmjMana
@@ -288,6 +319,7 @@ internal sealed class RotationRunner(IGame game, Rotation rotation)
         double before = game.LastUse(skill);
         TrackShots();
         int shots = _shots;
+        int rifts = rotation.Custom && skill == Rotation.Reload ? game.TemporalRifts : 0;
         // These skills fire a round of their own, so the key has to be free until that has happened.
         bool fires = skill != Rotation.Reload;
         if (fires)
@@ -295,7 +327,7 @@ internal sealed class RotationRunner(IGame game, Rotation rotation)
         try
         {
             // Once sent it counts, even if the target dies in the meantime.
-            return game.Use(skill) && WaitFor(() => game.LastUse(skill) - before >= 100, 200, untilStopped: false) && Used(skill, shots);
+            return game.Use(skill) && WaitFor(() => game.LastUse(skill) - before >= 100, 200, untilStopped: false) && Used(skill, shots, rifts);
         }
         finally
         {
@@ -303,16 +335,17 @@ internal sealed class RotationRunner(IGame game, Rotation rotation)
         }
     }
 
-    private bool Used(int skill, int shots)
+    private bool Used(int skill, int shots, int rifts)
     {
-
         if (skill == Rotation.Reload)
         {
             _reloadedAt = game.Now;
             _silverUsed = _shotSinceReload = _ignoreHaste = false;
             _misses = 0;
             _shotsAtReload = _shots;
-            _stanceExpected = rotation.Steps[_step] is { Kind: StepKind.Skill, Value: Rotation.Reload, Stance: true };
+            // A built-in rotation knows where its stance is; in your own list it depends on the Rifts at that moment.
+            _stanceExpected = rotation.Custom ? rifts >= 4
+                : rotation.Steps[_step] is { Kind: StepKind.Skill, Value: Rotation.Reload, Stance: true };
             return true;
         }
 
@@ -330,6 +363,10 @@ internal sealed class RotationRunner(IGame game, Rotation rotation)
 
     private bool FireShots(int count, int keepRounds)
     {
+        // Nothing else in the list would refill the cylinder.
+        if (!rotation.HasReload && IsEmpty(FireMana) && !Cast(Rotation.Reload, LongWaitMs))
+            return false;
+
         long deadline = game.Now + 2000 + count * 400;
         int start = _shots - _fired;
         while (!game.MustStop)
@@ -359,8 +396,8 @@ internal sealed class RotationRunner(IGame game, Rotation rotation)
             bool stance = InStance;
             if (stance)
                 counted = _shots;
-            // Another FMJ is only worth waiting for if there is mana for its shot too.
-            int fmjLeft = Math.Max(fmjWanted - _spamFmj, stance || CanPay(FmjMana + FireMana) ? 1 : 0);
+            // Another FMJ is only worth waiting for if there is mana for its shot too. A list with only 1s here gets only 1s.
+            int fmjLeft = fmjWanted == 0 ? 0 : Math.Max(fmjWanted - _spamFmj, stance || CanPay(FmjMana + FireMana) ? 1 : 0);
             if ((!stance && IsEmpty(fmjLeft > 0 ? FmjMana : FireMana)) || game.Now >= deadline)
                 return true;
 

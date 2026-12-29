@@ -25,10 +25,11 @@ internal enum StepKind
 internal readonly record struct Step(StepKind Kind, int Value = 0, bool Stance = false, int KeepRounds = 0, bool NoShotsBefore = false);
 
 /// <summary>
-/// A rotation the plugin plays itself. It takes over only when the loaded skill set has exactly the
-/// skills in <see cref="SavedSet"/>, so a set the user has edited keeps running the normal way.
+/// A rotation the plugin plays itself: one of the built-in ones when the loaded skill set has exactly the skills in
+/// <see cref="SavedSet"/>, or one made from the user's own list (<see cref="FromList"/>).
 /// </summary>
-internal sealed record Rotation(string Name, int[] SavedSet, Step[] Steps)
+/// <param name="Custom">Made from the user's own list.</param>
+internal sealed record Rotation(string Name, int[] SavedSet, Step[] Steps, bool Custom = false)
 {
     // Skua skill numbers: one less than the key in game.
     public const int Fire = 0, Reload = 1, Tracer = 2, Fmj = 3, Silver = 4;
@@ -65,4 +66,54 @@ internal sealed record Rotation(string Name, int[] SavedSet, Step[] Steps)
         [F, F, Shots(2) with { KeepRounds = 2 }, F, F, StanceReload, F with { NoShotsBefore = true }, Spam, S, new(StepKind.SilverBulletAgain), R]);
 
     public static readonly Rotation[] All = [Ultra, Atk, Def, Dodge];
+
+    public bool HasReload { get; } = Steps.Any(IsReload);
+    /// <summary>Some step deals with an empty cylinder: Reload, or Silver Bullet, which doesn't need a round.</summary>
+    public bool HasReloadOrSilver { get; } = Steps.Any(step => IsReload(step) || IsSilver(step));
+
+    /// <summary>Plays the user's own list in its order. What only makes sense during the fight, such as whether Gunslinger Stance is up, is left to the runner.</summary>
+    public static Rotation FromList(int[] skills)
+    {
+        List<Step> steps = [];
+        foreach (int skill in skills)
+        {
+            if (skill == Fire && steps.Count > 0 && steps[^1].Kind == StepKind.Fire)
+                steps[^1] = Shots(steps[^1].Value + 1);
+            else if (skill == Fire)
+                steps.Add(Shots(1));
+            else if (skill == Silver && steps.Count > 0 && IsSilver(steps[^1]))
+                steps.Add(new(StepKind.SilverBulletAgain));
+            else
+                steps.Add(new(StepKind.Skill, skill));
+        }
+
+        for (int i = 0; i < steps.Count; i++)
+        {
+            if (IsReload(steps[i]))
+                steps[i] = steps[i] with { Stance = LoadsFrom(i, -1) >= 4 };
+            else if (steps[i].Kind == StepKind.Fire)
+                steps[i] = steps[i] with { KeepRounds = Math.Min(LoadsFrom(i, 1), 6) };
+        }
+        return new Rotation("Your own", skills, [.. steps], Custom: true);
+
+        // Tracer and FMJ steps between this one and the nearest Reload or Silver Bullet; the list repeats, so it wraps around.
+        int LoadsFrom(int start, int direction)
+        {
+            int loads = 0;
+            for (int n = 1; n < steps.Count; n++)
+            {
+                Step step = steps[(start + direction * n + n * steps.Count) % steps.Count];
+                if (IsReload(step) || IsSilver(step))
+                    break;
+                if (step is { Kind: StepKind.Skill, Value: Tracer or Fmj })
+                    loads++;
+            }
+            return loads;
+        }
+    }
+
+    private static bool IsReload(Step step) => step is { Kind: StepKind.Skill, Value: Reload };
+
+    private static bool IsSilver(Step step) => step is { Kind: StepKind.Skill, Value: Silver }
+        or { Kind: StepKind.SilverBulletIfReady or StepKind.SilverBulletAtFourRifts or StepKind.SilverBulletAgain };
 }

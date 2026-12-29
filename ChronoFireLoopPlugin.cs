@@ -1,12 +1,13 @@
 using System.Diagnostics;
 using Skua.Core.Interfaces;
+using Skua.Core.Models.Skills;
 
 namespace Skua.Plugin.ChronoFireLoop;
 
 /// <summary>
 /// Chrono ShadowHunter's and Chrono ShadowSlayer's Fire! (key 1 / skill 0) sits in the auto-attack slot but is typed "p", so the game never
 /// repeats it. While skills are running (Auto tab or a bot) this plugin either
-/// - plays the Ultra, Atk, Def or Dodge rotation itself, if one of those is the loaded skill set (see <see cref="Rotation"/>), or
+/// - plays the rotation itself, if the loaded skill set is a fixed order: the built-in Ultra, Atk, Def or Dodge, or the user's own (see <see cref="Rotation"/>), or
 /// - for any other set of these classes, types Fire! "aa" so the game repeats it like an auto-attack.
 /// </summary>
 public class ChronoFireLoopPlugin : ISkuaPlugin
@@ -20,7 +21,7 @@ public class ChronoFireLoopPlugin : ISkuaPlugin
 
     public string Name => "Chrono Fire! Loop";
     public string Author => "Vivi4n";
-    public string Description => "Chrono ShadowHunter and Chrono ShadowSlayer: repeats Fire! like an auto-attack and plays the Ultra, Atk, Def and Dodge rotations with Fire! during the global cooldown.";
+    public string Description => "Chrono ShadowHunter and Chrono ShadowSlayer: repeats Fire! like an auto-attack and plays the Ultra, Atk, Def and Dodge rotations, or your own, with Fire! during the global cooldown.";
     public string OptionsStorage => "ChronoFireLoop";
     public List<IOption> Options { get; } = new();
 
@@ -30,6 +31,7 @@ public class ChronoFireLoopPlugin : ISkuaPlugin
     private bool _looping;
     private bool _announced;
     private RotationProvider? _rotation;
+    private (ISkillProvider Provider, int Skills)? _loading;
     private long _pressedAt;
 
     public void Load(IServiceProvider provider, IPluginHelper helper)
@@ -107,12 +109,19 @@ public class ChronoFireLoopPlugin : ISkuaPlugin
             return wanted;
         }
 
-        if (!wanted || current is null || RotationProvider.Match(current) is not { } rotation)
+        if (!wanted || current is null || RotationProvider.Match(current, _bot.Skills.SkillUseMode == SkillUseMode.WaitForCooldown) is not { } rotation)
             return false;
+        // The client may still be filling the list, so wait until it is the same twice in a row.
+        if (rotation.Custom && _loading != (current, rotation.SavedSet.Length))
+        {
+            _loading = (current, rotation.SavedSet.Length);
+            return true;
+        }
+        _loading = null;
 
         _rotation = new RotationProvider(_bot, current, rotation);
         _bot.Skills.SetProvider(_rotation);
-        _bot.Log($"{LogTag} Playing the {rotation.Name} rotation.");
+        _bot.Log($"{LogTag} Playing {(rotation.Custom ? $"your own rotation ({string.Join('|', rotation.SavedSet)})" : $"the {rotation.Name} rotation")}.");
         return true;
     }
 

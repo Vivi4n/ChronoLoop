@@ -75,18 +75,31 @@ internal sealed class RotationProvider : ISkillProvider, IGame
 
     public bool IsPaused => _isPaused?.GetValue(_bot.Skills) is true;
 
-    /// <summary>The rotation that matches the loaded set, if any.</summary>
-    public static Rotation? Match(ISkillProvider provider)
+    /// <summary>
+    /// The built-in rotation that matches the loaded set, or else the set's own order. Sets that aren't a fixed order are left to
+    /// the client: "Use if Available", rules on a skill, or skills other than 0 to 4.
+    /// </summary>
+    public static Rotation? Match(ISkillProvider provider, bool waitForCooldown)
     {
-        if (!Rotation.All.Any(r => r.SavedSet.Length == provider.SkillCount))
-            return null;
-
         // The clients keep the loaded set private: AdvancedSkillProvider._currentCommand.Skills (step -> skill).
         object? command = provider.GetType().GetField("_currentCommand", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(provider);
         if (command?.GetType().GetProperty("Skills")?.GetValue(command) is not IDictionary skills)
             return null;
         int[] loaded = Enumerable.Range(0, skills.Count).Select(i => skills[i] is int skill ? skill : -1).ToArray();
-        return Rotation.All.FirstOrDefault(r => r.SavedSet.SequenceEqual(loaded));
+        if (Rotation.All.FirstOrDefault(r => r.SavedSet.SequenceEqual(loaded)) is { } builtIn)
+            return builtIn;
+        return waitForCooldown && loaded.Length > 0 && loaded.All(skill => skill is >= Rotation.Fire and <= Rotation.Silver) && !HasRules(command)
+            ? Rotation.FromList(loaded) : null;
+    }
+
+    private static bool HasRules(object command)
+    {
+        // One array of rules per step, with a single "None" where there are none.
+        if (command.GetType().GetProperty("UseRules")?.GetValue(command) is not IEnumerable steps)
+            return true;
+        return steps.Cast<IEnumerable>().SelectMany(rules => rules.Cast<object>()).Any(rule =>
+            rule.GetType().GetProperty("Rule")?.GetValue(rule)?.ToString() != "None"
+            || rule.GetType().GetProperty("ShouldSkip")?.GetValue(rule) is not false);
     }
 
     public int SkillCount => Inner.SkillCount;

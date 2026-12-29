@@ -3,8 +3,9 @@
 Plugin for Chrono ShadowHunter and Chrono ShadowSlayer (same skills) in Skua, VibeSkua and VibeSkuffle. One DLL is built for all three.
 
 - **Ultra / Atk / Def / Dodge skill sets:** plays the rotation itself, with Fire! during the global cooldown and Gunslinger Stance.
-  It only takes over when the saved set is exactly the one in `Rotation.cs`; an edited set runs the normal way.
-- **Any other set of these classes:** Fire! repeats like an auto-attack while skills are running.
+  It plays these when the saved set is exactly the one listed below.
+- **Your own rotation:** plays your list in your order, with the same timing. See [Make your own rotation](#make-your-own-rotation).
+- **Sets with rules or Use if Available:** the client runs them the normal way, and Fire! repeats like an auto-attack.
 
 | Set | Keys |
 |---|---|
@@ -35,7 +36,7 @@ Close the client and copy `Skua.Plugin.ChronoFireLoop.dll` to its plugin folder:
 | Skua | `%APPDATA%\Skua\plugins` |
 
 ## Skill sets
-Save these for Chrono ShadowHunter or Chrono ShadowSlayer, under the mode with the same name and with **Wait for Cooldown**. The numbers are Skua's skill numbers, one lower than the keys in game. The order has to match exactly, or the plugin won't play the rotation. Do bear in mind that these are just examples and you might find better success creating your own.
+Save these for Chrono ShadowHunter or Chrono ShadowSlayer, under the mode with the same name and with **Wait for Cooldown**. The numbers are Skua's skill numbers, one lower than the keys in game. If you change the order, the plugin plays it as your own rotation instead. Do bear in mind that these are just examples and you might find better success creating your own.
 
 ```
 Ultra: 2|3|3|3|3|1|3|0|0|3|0|0|3|0|0|1|3|3|0|0|3|3|4|1
@@ -43,6 +44,27 @@ Atk:   3|3|3|3|1|3|0|0|0|3|0|0|0|3|0|0|0|4|1|3|3|0|0|3|3|4|1
 Def:   2|3|3|3|3|1|3|0|0|3|0|0|3|0|0|4|1
 Dodge: 3|3|0|0|3|3|1|3|0|0|3|0|0|3|0|0|3|4|4|1
 ```
+
+## Make your own rotation
+Save any order of these skills with **Wait for Cooldown** and no rules on them:
+
+| Number | Key | Skill |
+|---|---|---|
+| `0` | 1 | Fire! |
+| `1` | 2 | Reload |
+| `2` | 3 | Tracer Rounds |
+| `3` | 4 | FMJ Rounds |
+| `4` | 5 | Silver Bullet |
+
+For example, `3|3|3|3|1|3|0|0|4|1` is `4444-2-[4 and 1 spam]-5-2`.
+
+- **1s** go out during the global cooldown, as fast as your haste and ping allow. If there are 4s or 3s after them in the same cylinder, those get their rounds first.
+- **Gunslinger Stance:** the 4s and 1s after the 2 become free spam until the mana runs out, then the list goes on. If you only list 1s there, it only spams 1s.
+- **A 2 after four or more 3s and 4s** waits for 4 Temporal Rifts, and adds a 4 if one went missing.
+- **Empty cylinder:** 4s, 3s and 1s are skipped until the next 2 or 5 in the list. If you have a 4 or 3 after a 5, or no 2 at all, the plugin reloads for you.
+- **`4|4`** is a double nuke: the second 5 goes out without a Reload.
+
+The log shows `Playing your own rotation (...)` when it takes over.
 
 ## Build
     dotnet build -c Release -p:SkuaAssemblies="C:\Program Files\Skua\Assemblies"
