@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Build:  dotnet build -c Release -p:SkuaAssemblies="C:\Program Files\Skua\Assemblies"
+    Use the OLDEST client you want to support: a DLL built against original Skua 1.4.x also loads in
+    VibeSkua and VibeSkuffle 2.x, but not the other way around.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Skua.Plugin.ChronoFireLoop</AssemblyName>
+    <RootNamespace>Skua.Plugin.ChronoFireLoop</RootNamespace>
+    <Version>1.5.2</Version>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <DebugType>none</DebugType>
+    <NoWarn>$(NoWarn);CA1416</NoWarn> <!-- original Skua marks its whole API as Windows-only -->
+    <PathMap>$(MSBuildProjectDirectory)=/src</PathMap>
+    <SkuaAssemblies Condition="'$(SkuaAssemblies)' == ''">$(SKUA_ASSEMBLIES)</SkuaAssemblies>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Skua.Core.Interfaces" HintPath="$(SkuaAssemblies)/Skua.Core.Interfaces.dll" Private="false" />
+    <Reference Include="Skua.Core.Models" HintPath="$(SkuaAssemblies)/Skua.Core.Models.dll" Private="false" />
+  </ItemGroup>
+  <Target Name="CheckSkuaAssemblies" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(SkuaAssemblies)/Skua.Core.Interfaces.dll')" Text="Pass -p:SkuaAssemblies=&lt;folder with Skua.Core.Interfaces.dll&gt; or set the SKUA_ASSEMBLIES environment variable." />
+  </Target>
+</Project>
