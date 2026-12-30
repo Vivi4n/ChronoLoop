@@ -131,7 +131,7 @@ internal sealed class RotationProvider : ISkillProvider, IGame
     {
         // "Attack without target": leave picking one to the client.
         Monster? target = _bot.Player.Target;
-        if (target is null)
+        if (target is not { Alive: true })
             return Inner.GetNextSkill();
 
         _stop = false;
@@ -212,7 +212,7 @@ internal sealed class RotationProvider : ISkillProvider, IGame
             if (targetChanged)
                 _reset = true;
 
-            return targetChanged || target is null || !_bot.Player.Alive;
+            return targetChanged || target is not { Alive: true } || !_bot.Player.Alive;
         }
     }
     int IGame.Mana => _bot.Player.Mana;
