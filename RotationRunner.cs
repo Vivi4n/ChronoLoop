@@ -251,6 +251,9 @@ internal sealed class RotationRunner(IGame game, Rotation rotation)
                 return true;
 
             int rifts = game.TemporalRifts;
+            if (rifts >= 4)
+                return true;
+
             // Allow the first attempt even when the fight starts at zero Rifts. After an attempt,
             // stop if it did not add a Rift; Chaos Rift blocks new Rifts until Silver Bullet clears it.
             if (game.HasChaosRift || game.MustStop || (extra > 0 && rifts <= previousRifts))
