@@ -110,7 +110,10 @@ public class ChronoFireLoopPlugin : ISkuaPlugin
         }
 
         if (!wanted || current is null || RotationProvider.Match(current, _bot.Skills.SkillUseMode == SkillUseMode.WaitForCooldown) is not { } rotation)
+        {
+            _loading = null;
             return false;
+        }
         // The client may still be filling the list, so wait until it is the same twice in a row.
         if (rotation.Custom && _loading != (current, rotation.SavedSet.Length))
         {

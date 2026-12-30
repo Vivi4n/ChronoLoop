@@ -20,7 +20,7 @@ In the spam, 4 goes out whenever it is ready and 1 fills the gaps, until the man
 
 Dodge fires nothing between the 2 and the first 4, so Gunslinger Stance opens with that 4. The second 5 goes out without a Reload, as soon as it is off cooldown. If the game refuses it, or the target dies first, the plugin moves on to the 2.
 
-The 2 that starts Gunslinger Stance waits for 4 Temporal Rifts and fires any rounds that are left first. The 5 after `441144` in Atk and Ultra also waits for 4. If a 4 went missing, the plugin adds one (after a 2 if the cylinder is empty) and logs it.
+The 2 that starts Gunslinger Stance waits for 4 Temporal Rifts and fires any rounds that are left first. The 5 after `441144` in Atk and Ultra also waits for 4. If a 4 went missing, the plugin adds one (after a 2 if the cylinder is empty) and logs it. If the four Rifts cannot be confirmed, it skips that action instead of firing or reloading prematurely. A target change interrupts the active rotation and resets it for the new target.
 
 Skua presses 1 whenever it picks a target, so a fight can start with rounds already gone. If the opening 4s won't fit, the plugin presses 2 first.
 

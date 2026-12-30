@@ -210,13 +210,14 @@ internal sealed class RotationRunner(IGame game, Rotation rotation)
 
     private bool SilverBulletAtFourRifts()
     {
-        TopUpRifts("5");
-        return !game.MustStop && Cast(Rotation.Silver, LongWaitMs);
+        return TopUpRifts("5") && !game.MustStop && Cast(Rotation.Silver, LongWaitMs);
     }
 
     private bool ReloadIntoStance()
     {
-        TopUpRifts("2");
+        if (!TopUpRifts("2"))
+            return false;
+
         // The rounds that are left would be thrown away, and firing them doesn't delay the Reload.
         return !game.MustStop && Cast(Rotation.Reload, LongWaitMs, useUpRounds: true);
     }
@@ -241,24 +242,31 @@ internal sealed class RotationRunner(IGame game, Rotation rotation)
     }
 
     /// <summary>A 4 can go missing: refused by the server, or no round left for it. Make up for it before key <paramref name="next"/>.</summary>
-    private void TopUpRifts(string next)
+    private bool TopUpRifts(string next)
     {
-        int before = 0;
-        for (int extra = 0; extra < 3 && !FourRifts(); extra++)
+        int previousRifts = game.TemporalRifts;
+        for (int extra = 0; extra < 3; extra++)
         {
+            if (FourRifts())
+                return true;
+
             int rifts = game.TemporalRifts;
-            // 0 means the stacks can't be read or have run out, and Chaos Rift blocks new ones until 5 clears it.
-            // No gain from the last try means another won't help either.
-            if (rifts <= before || game.HasChaosRift || game.MustStop)
-                return;
-            before = rifts;
+            // Allow the first attempt even when the fight starts at zero Rifts. After an attempt,
+            // stop if it did not add a Rift; Chaos Rift blocks new Rifts until Silver Bullet clears it.
+            if (game.HasChaosRift || game.MustStop || (extra > 0 && rifts <= previousRifts))
+                return false;
+
+            previousRifts = rifts;
             bool empty = IsEmpty(FmjMana);
             if (!_holdLogged)
                 game.Log($"{rotation.Name}: holding {next} at {rifts} Temporal Rift, using {(empty ? "2 then 4" : "4")} first ({State}).");
             _holdLogged = true;
             if ((empty && !Cast(Rotation.Reload, LongWaitMs)) || !Cast(Rotation.Fmj, 3000))
-                return;
+                return false;
         }
+
+        // Never let the caller use Silver Bullet or reload into Stance unless the required stacks registered.
+        return FourRifts();
     }
 
     private string State => $"rounds fired {game.RoundsFired}, mana {game.Mana}, cost x{game.ManaCostFactor:0.##}, Temporal Rift {game.TemporalRifts}";

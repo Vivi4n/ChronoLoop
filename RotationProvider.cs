@@ -2,6 +2,7 @@ using System.Collections;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using Skua.Core.Interfaces;
+using Skua.Core.Models.Monsters;
 
 namespace Skua.Plugin.ChronoFireLoop;
 
@@ -19,6 +20,7 @@ internal sealed class RotationProvider : ISkillProvider, IGame
     private readonly PropertyInfo? _isPaused; // not part of IScriptSkill in every client
     private volatile bool _stop;
     private volatile bool _reset;
+    private (int MapId, int Id, string Cell, string Name)? _runTarget;
 
     private const string FireMana = "world.actions.active.0.mp";
     private const int BlockedMana = 100000;
@@ -81,14 +83,21 @@ internal sealed class RotationProvider : ISkillProvider, IGame
     /// </summary>
     public static Rotation? Match(ISkillProvider provider, bool waitForCooldown)
     {
+        // Only take over fixed-order rotations. Preserve the client's own Use if Available and rule behavior.
+        if (!waitForCooldown)
+            return null;
+
         // The clients keep the loaded set private: AdvancedSkillProvider._currentCommand.Skills (step -> skill).
         object? command = provider.GetType().GetField("_currentCommand", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(provider);
-        if (command?.GetType().GetProperty("Skills")?.GetValue(command) is not IDictionary skills)
+        if (command is null || HasRules(command)
+            || command.GetType().GetProperty("Skills")?.GetValue(command) is not IDictionary skills)
             return null;
+
         int[] loaded = Enumerable.Range(0, skills.Count).Select(i => skills[i] is int skill ? skill : -1).ToArray();
         if (Rotation.All.FirstOrDefault(r => r.SavedSet.SequenceEqual(loaded)) is { } builtIn)
             return builtIn;
-        return waitForCooldown && loaded.Length > 0 && loaded.All(skill => skill is >= Rotation.Fire and <= Rotation.Silver) && !HasRules(command)
+
+        return loaded.Length > 0 && loaded.All(skill => skill is >= Rotation.Fire and <= Rotation.Silver)
             ? Rotation.FromList(loaded) : null;
     }
 
@@ -97,9 +106,22 @@ internal sealed class RotationProvider : ISkillProvider, IGame
         // One array of rules per step, with a single "None" where there are none.
         if (command.GetType().GetProperty("UseRules")?.GetValue(command) is not IEnumerable steps)
             return true;
-        return steps.Cast<IEnumerable>().SelectMany(rules => rules.Cast<object>()).Any(rule =>
-            rule.GetType().GetProperty("Rule")?.GetValue(rule)?.ToString() != "None"
-            || rule.GetType().GetProperty("ShouldSkip")?.GetValue(rule) is not false);
+
+        foreach (object? step in steps)
+        {
+            if (step is not IEnumerable rules)
+                return true;
+
+            foreach (object? rule in rules)
+            {
+                if (rule is null
+                    || rule.GetType().GetProperty("Rule")?.GetValue(rule)?.ToString() != "None"
+                    || rule.GetType().GetProperty("ShouldSkip")?.GetValue(rule) is not false)
+                    return true;
+            }
+        }
+
+        return false;
     }
 
     public int SkillCount => Inner.SkillCount;
@@ -108,7 +130,8 @@ internal sealed class RotationProvider : ISkillProvider, IGame
     public (int, int) GetNextSkill()
     {
         // "Attack without target": leave picking one to the client.
-        if (!_bot.Player.HasTarget)
+        (int MapId, int Id, string Cell, string Name)? target = GetTargetIdentity();
+        if (!_bot.Player.HasTarget || target is null)
             return Inner.GetNextSkill();
 
         _stop = false;
@@ -117,6 +140,8 @@ internal sealed class RotationProvider : ISkillProvider, IGame
             _reset = false;
             _runner.Reset();
         }
+
+        _runTarget = target;
         // Windows rounds short sleeps up to about 15 ms otherwise, which adds to every shot.
         bool precise = OperatingSystem.IsWindows() && timeBeginPeriod(1) == 0;
         try
@@ -125,6 +150,7 @@ internal sealed class RotationProvider : ISkillProvider, IGame
         }
         finally
         {
+            _runTarget = null;
             if (precise)
                 timeEndPeriod(1);
         }
@@ -136,6 +162,21 @@ internal sealed class RotationProvider : ISkillProvider, IGame
 
     [DllImport("winmm.dll")]
     private static extern uint timeEndPeriod(uint ms);
+
+    private (int MapId, int Id, string Cell, string Name)? GetTargetIdentity()
+    {
+        Monster? target = _bot.Player.Target;
+        return target is null ? null : (target.MapID, target.ID, target.Cell, target.Name);
+    }
+
+    private bool HasTargetChanged()
+    {
+        if (_runTarget is not { } expected)
+            return false;
+
+        (int MapId, int Id, string Cell, string Name)? current = GetTargetIdentity();
+        return current is null || current.Value != expected;
+    }
 
     public bool? ShouldUseSkill(int skillIndex, bool canUse) => Inner.ShouldUseSkill(skillIndex, canUse);
 
@@ -163,8 +204,19 @@ internal sealed class RotationProvider : ISkillProvider, IGame
 
     long IGame.Now => Environment.TickCount64;
     void IGame.Sleep(int ms) => Thread.Sleep(ms);
-    bool IGame.MustStop => _stop || IsPaused || !ReferenceEquals(_bot.Skills.OverrideProvider, this)
-                           || HoldFire(_bot) || !_bot.Player.HasTarget || !_bot.Player.Alive;
+    bool IGame.MustStop
+    {
+        get
+        {
+            bool targetChanged = HasTargetChanged();
+            if (targetChanged)
+                _reset = true;
+
+            return _stop || _reset || targetChanged || IsPaused
+                   || !ReferenceEquals(_bot.Skills.OverrideProvider, this)
+                   || HoldFire(_bot) || !_bot.Player.HasTarget || !_bot.Player.Alive;
+        }
+    }
     int IGame.Mana => _bot.Player.Mana;
     double IGame.ManaCostFactor => _bot.Flash.GetGameObject<double>("world.myAvatar.dataLeaf.sta.$cmc", 1);
     bool IGame.HasEmptyAura => _bot.Self.HasAnyActiveAura(EmptyAuras);
