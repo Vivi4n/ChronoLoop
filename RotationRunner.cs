@@ -210,14 +210,13 @@ internal sealed class RotationRunner(IGame game, Rotation rotation)
 
     private bool SilverBulletAtFourRifts()
     {
-        return TopUpRifts("5") && !game.MustStop && Cast(Rotation.Silver, LongWaitMs);
+        TopUpRifts("5");
+        return !game.MustStop && Cast(Rotation.Silver, LongWaitMs);
     }
 
     private bool ReloadIntoStance()
     {
-        if (!TopUpRifts("2"))
-            return false;
-
+        TopUpRifts("2");
         // The rounds that are left would be thrown away, and firing them doesn't delay the Reload.
         return !game.MustStop && Cast(Rotation.Reload, LongWaitMs, useUpRounds: true);
     }
@@ -241,35 +240,35 @@ internal sealed class RotationRunner(IGame game, Rotation rotation)
         game.Sleep(Tick);
     }
 
-    /// <summary>A 4 can go missing: refused by the server, or no round left for it. Make up for it before key <paramref name="next"/>.</summary>
-    private bool TopUpRifts(string next)
+    /// <summary>
+    /// Tries to reach four Temporal Rifts before <paramref name="next"/>, but never suppresses that skill.
+    /// A 5 must still be allowed to clear Chaos Rift, and unreadable aura data must not break the rotation.
+    /// </summary>
+    private void TopUpRifts(string next)
     {
         int previousRifts = game.TemporalRifts;
-        for (int extra = 0; extra < 3; extra++)
+        for (int extra = 0; extra < 4; extra++)
         {
-            if (FourRifts())
-                return true;
+            if (game.MustStop || game.HasChaosRift || FourRifts())
+                return;
 
             int rifts = game.TemporalRifts;
-            if (rifts >= 4)
-                return true;
+            if (rifts >= 4 || (extra > 0 && rifts <= previousRifts))
+                return;
 
             // Allow the first attempt even when the fight starts at zero Rifts. After an attempt,
-            // stop if it did not add a Rift; Chaos Rift blocks new Rifts until Silver Bullet clears it.
-            if (game.HasChaosRift || game.MustStop || (extra > 0 && rifts <= previousRifts))
-                return false;
-
+            // stop if the aura count did not increase; the requested 2 or 5 still executes afterward.
             previousRifts = rifts;
             bool empty = IsEmpty(FmjMana);
             if (!_holdLogged)
-                game.Log($"{rotation.Name}: holding {next} at {rifts} Temporal Rift, using {(empty ? "2 then 4" : "4")} first ({State}).");
+                game.Log($"{rotation.Name}: topping up for {next} at {rifts} Temporal Rift, using {(empty ? "2 then 4" : "4")} first ({State}).");
             _holdLogged = true;
             if ((empty && !Cast(Rotation.Reload, LongWaitMs)) || !Cast(Rotation.Fmj, 3000))
-                return false;
+                return;
         }
 
-        // Never let the caller use Silver Bullet or reload into Stance unless the required stacks registered.
-        return FourRifts();
+        // Give the final aura update a chance to arrive after the fourth attempt.
+        FourRifts();
     }
 
     private string State => $"rounds fired {game.RoundsFired}, mana {game.Mana}, cost x{game.ManaCostFactor:0.##}, Temporal Rift {game.TemporalRifts}";

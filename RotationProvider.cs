@@ -130,8 +130,8 @@ internal sealed class RotationProvider : ISkillProvider, IGame
     public (int, int) GetNextSkill()
     {
         // "Attack without target": leave picking one to the client.
-        (int MapId, int Id, string Cell, string Name)? target = GetTargetIdentity();
-        if (!_bot.Player.HasTarget || target is null)
+        Monster? target = _bot.Player.Target;
+        if (target is null)
             return Inner.GetNextSkill();
 
         _stop = false;
@@ -141,7 +141,7 @@ internal sealed class RotationProvider : ISkillProvider, IGame
             _runner.Reset();
         }
 
-        _runTarget = target;
+        _runTarget = GetTargetIdentity(target);
         // Windows rounds short sleeps up to about 15 ms otherwise, which adds to every shot.
         bool precise = OperatingSystem.IsWindows() && timeBeginPeriod(1) == 0;
         try
@@ -163,19 +163,15 @@ internal sealed class RotationProvider : ISkillProvider, IGame
     [DllImport("winmm.dll")]
     private static extern uint timeEndPeriod(uint ms);
 
-    private (int MapId, int Id, string Cell, string Name)? GetTargetIdentity()
-    {
-        Monster? target = _bot.Player.Target;
-        return target is null ? null : (target.MapID, target.ID, target.Cell, target.Name);
-    }
+    private static (int MapId, int Id, string Cell, string Name) GetTargetIdentity(Monster target) =>
+        (target.MapID, target.ID, target.Cell, target.Name);
 
-    private bool HasTargetChanged()
+    private bool HasTargetChanged(Monster? currentTarget)
     {
-        if (_runTarget is not { } expected)
+        if (!Inner.ResetOnTarget || _runTarget is not { } expected)
             return false;
 
-        (int MapId, int Id, string Cell, string Name)? current = GetTargetIdentity();
-        return current is null || current.Value != expected;
+        return currentTarget is null || GetTargetIdentity(currentTarget) != expected;
     }
 
     public bool? ShouldUseSkill(int skillIndex, bool canUse) => Inner.ShouldUseSkill(skillIndex, canUse);
@@ -208,13 +204,15 @@ internal sealed class RotationProvider : ISkillProvider, IGame
     {
         get
         {
-            bool targetChanged = HasTargetChanged();
+            if (_stop || _reset || IsPaused || !ReferenceEquals(_bot.Skills.OverrideProvider, this) || HoldFire(_bot))
+                return true;
+
+            Monster? target = _bot.Player.Target;
+            bool targetChanged = HasTargetChanged(target);
             if (targetChanged)
                 _reset = true;
 
-            return _stop || _reset || targetChanged || IsPaused
-                   || !ReferenceEquals(_bot.Skills.OverrideProvider, this)
-                   || HoldFire(_bot) || !_bot.Player.HasTarget || !_bot.Player.Alive;
+            return targetChanged || target is null || !_bot.Player.Alive;
         }
     }
     int IGame.Mana => _bot.Player.Mana;
