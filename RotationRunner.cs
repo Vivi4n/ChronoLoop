@@ -240,25 +240,35 @@ internal sealed class RotationRunner(IGame game, Rotation rotation)
         game.Sleep(Tick);
     }
 
-    /// <summary>A 4 can go missing: refused by the server, or no round left for it. Make up for it before key <paramref name="next"/>.</summary>
+    /// <summary>
+    /// Tries to reach four Temporal Rifts before <paramref name="next"/>, but never suppresses that skill.
+    /// A 5 must still be allowed to clear Chaos Rift, and unreadable aura data must not break the rotation.
+    /// </summary>
     private void TopUpRifts(string next)
     {
-        int before = 0;
-        for (int extra = 0; extra < 3 && !FourRifts(); extra++)
+        int previousRifts = game.TemporalRifts;
+        for (int extra = 0; extra < 4; extra++)
         {
-            int rifts = game.TemporalRifts;
-            // 0 means the stacks can't be read or have run out, and Chaos Rift blocks new ones until 5 clears it.
-            // No gain from the last try means another won't help either.
-            if (rifts <= before || game.HasChaosRift || game.MustStop)
+            if (game.MustStop || game.HasChaosRift || FourRifts())
                 return;
-            before = rifts;
+
+            int rifts = game.TemporalRifts;
+            if (rifts >= 4 || (extra > 0 && rifts <= previousRifts))
+                return;
+
+            // Allow the first attempt even when the fight starts at zero Rifts. After an attempt,
+            // stop if the aura count did not increase; the requested 2 or 5 still executes afterward.
+            previousRifts = rifts;
             bool empty = IsEmpty(FmjMana);
             if (!_holdLogged)
-                game.Log($"{rotation.Name}: holding {next} at {rifts} Temporal Rift, using {(empty ? "2 then 4" : "4")} first ({State}).");
+                game.Log($"{rotation.Name}: topping up for {next} at {rifts} Temporal Rift, using {(empty ? "2 then 4" : "4")} first ({State}).");
             _holdLogged = true;
             if ((empty && !Cast(Rotation.Reload, LongWaitMs)) || !Cast(Rotation.Fmj, 3000))
                 return;
         }
+
+        // Give the final aura update a chance to arrive after the fourth attempt.
+        FourRifts();
     }
 
     private string State => $"rounds fired {game.RoundsFired}, mana {game.Mana}, cost x{game.ManaCostFactor:0.##}, Temporal Rift {game.TemporalRifts}";
